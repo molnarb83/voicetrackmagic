@@ -50,6 +50,8 @@ class AudioRecorder:
         self.mic_tap   = None
         self.call_mix  = None
         self.call_split = False   # True: left = you, right = caller (fixed per recording)
+        # Cart player: cart_mix(n_frames, sample_rate) -> float32 (n, 2) or None - carts to record
+        self.cart_mix  = None
         print(f"Using temp directory: {self.path_manager.get_temp_dir()}")
 
     # ── Device enumeration ────────────────────────────────────────────────────
@@ -177,6 +179,29 @@ class AudioRecorder:
             return mixed
         return mixed + remote.reshape(-1, 1).astype(mixed.dtype)
 
+    def _add_cart_audio(self, mixed, sr, split):
+        """Add the cart player (stereo) to the recording. Mono recording -> mono sum; in the split
+        layout (you | caller) the carts go to your side (left)."""
+        cm = self.cart_mix
+        if cm is None:
+            return mixed
+        try:
+            cart = cm(len(mixed), sr)
+        except Exception as e:
+            print(f"cart mix error: {e}")
+            return mixed
+        if cart is None:
+            return mixed
+        cart = cart.astype(mixed.dtype)
+        out = mixed.copy()
+        if mixed.shape[1] == 1:
+            out[:, 0] += cart.mean(axis=1)
+        elif split:
+            out[:, 0] += cart.mean(axis=1)
+        else:
+            out[:, :2] += cart[:, :out.shape[1]]
+        return out
+
     # ── Recording ─────────────────────────────────────────────────────────────
     def start_recording(self, device_index=None):
         if self.recording:
@@ -210,6 +235,7 @@ class AudioRecorder:
                 mixed = self._mix_channels(indata)
                 self._tap_mic(mixed, sr)
                 mixed = self._add_call_audio(mixed, sr, split)
+                mixed = self._add_cart_audio(mixed, sr, split)
                 self.audio_level = self._calculate_audio_level(mixed)
                 self.recorded_data.append(mixed.copy())
                 self._recording_frames += len(mixed)

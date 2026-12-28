@@ -52,6 +52,18 @@ jobs:
           .\dist\SipTest.exe --list-devices
           if ($LASTEXITCODE -ne 0) { throw "SipTest.exe --list-devices failed ($LASTEXITCODE)" }
 
+      - name: Check that the EXE bundles libsndfile and the MIDI module
+        shell: pwsh
+        run: |
+          $toc = (python -m PyInstaller.utils.cliutils.archive_viewer -l -r dist\VoiceTrackMagic.exe 2>&1 | Out-String)
+          $missing = @()
+          if ($toc -notmatch 'sndfile') { $missing += 'libsndfile' }
+          if ($toc -notmatch 'rtmidi')  { $missing += 'rtmidi' }
+          if ($missing.Count -gt 0) {
+            Write-Host "::error title=EXE content::missing in EXE: $($missing -join ', ')"
+            exit 1
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: VoiceTrackMagic-windows

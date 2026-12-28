@@ -21,6 +21,7 @@ hidden += collect_submodules('numpy')
 hidden += collect_submodules('pymysql')
 hidden += collect_submodules('sipphone')   # own SIP/RTP stack
 hidden += collect_submodules('modules')
+hidden += ['soundfile', '_soundfile', 'rtmidi']   # cart player decoding + MIDI input
 hidden += [
     'pymysql', 'pymysql.connections', 'pymysql.cursors',
     'pymysql.converters', 'pymysql.constants',
@@ -34,6 +35,7 @@ hidden += [
 # ── Data files ────────────────────────────────────────────────────────────────
 datas = []
 datas += collect_data_files('pydub')
+datas += collect_data_files('_soundfile_data')   # libsndfile (wav/flac/mp3 decoding for the carts)
 
 if os.path.exists('icon.png'):
     datas.append(('icon.png', '.'))

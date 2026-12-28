@@ -49,3 +49,17 @@ Python runtime · PyQt5 · pydub · sounddevice+portaudio · numpy · pymysql
 
 Every push to `main` runs the tests and builds `VoiceTrackMagic.exe` and `SipTest.exe`
 (Actions → run → Artifacts). ffmpeg.exe is not bundled in CI: put it next to the EXE.
+
+## CART player + MIDI control
+
+* **CART** button (top bar) shows / hides the 4x4 cart window (hidden at start). Each pad: name, colour, file
+  (wav / mp3 / flac; click an empty pad, drop files on it, or right-click / ⋯ menu), length, countdown while
+  playing (last 5 s blink), several pads can play at once. Click on a playing pad: restart or stop (setting).
+* Cart audio goes to the cart output device and, while recording, **digitally into the recording** (at the
+  recording sample rate; no microphone pick-up). Settings → *Cart & MIDI*: output device, "mix into recording".
+* MIDI (python-rtmidi, MIT): Settings → *Cart & MIDI* → pick the MIDI input, press **Learn** next to a function
+  (Cart 1-16, Stop all carts, Record, Stop, Play, Save, Delete) and press the button on the device.
+  Notes, CC buttons (value >= 64) and Program Change are supported. MIDI is ignored while Settings or any
+  dialog is open.
+* Cart assignments are stored in `%APPDATA%\VoiceTrackMagic\config.json` (`cart_pads`, `midi_map`).
+* Tests: `tests\test_cart_midi.py` (engine, MIDI learn, recording mix, window integration).

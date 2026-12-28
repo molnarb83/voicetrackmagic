@@ -23,6 +23,10 @@ from modules.config_manager import ConfigManager
 from modules.path_manager import PathManager
 from modules.phone_ui import (PhoneSettingsTab, CallManagerDialog, PhoneStrip, PhoneSignals,
                               resolve_device)
+from modules.cart_engine import CartEngine
+from modules.cart_ui import CartWindow
+from modules.cart_midi_ui import CartMidiTab, MidiSignals
+from modules.midi_control import MidiController
 
 
 def _patch_pydub_no_window():
@@ -469,7 +473,7 @@ class SettingsDialog(QDialog):
         self._subcategories = []   # [(id, parentid, name), ...]
         self._genres        = []   # [(id, name), ...]
         self.setWindowTitle("Settings")
-        self.setMinimumWidth(780)
+        self.setMinimumWidth(900)
         self.setStyleSheet(f"""
             QDialog {{ background: {C_BG}; font-family: 'Segoe UI', Arial; }}
             QGroupBox {{
@@ -670,6 +674,15 @@ class SettingsDialog(QDialog):
         sip_scroll.setFrameShape(QFrame.NoFrame)
         sip_scroll.setWidget(self.sip_tab)
         self._tabs.addTab(sip_scroll, "SIP")
+
+        # ── Cart player + MIDI ───────────────────────────────────────────
+        main_win = self.parent()
+        self.cart_tab = CartMidiTab(self.recorder, main_win.midi, main_win._midi_signals)
+        cart_scroll = QScrollArea()
+        cart_scroll.setWidgetResizable(True)
+        cart_scroll.setFrameShape(QFrame.NoFrame)
+        cart_scroll.setWidget(self.cart_tab)
+        self._tabs.addTab(cart_scroll, "Cart && MIDI")
 
         # ── Tab 4: Preset Editor ─────────────────────────────────────────
         t4 = QWidget()
@@ -937,6 +950,7 @@ class SettingsDialog(QDialog):
         self.rdj_comments.setText(s.get('rdj_comments',''))
         self.rdj_overlay_cb.setChecked(s.get('rdj_overlay', False))
         self.sip_tab.load(s)
+        self.cart_tab.load(s)
 
         if rdj_on and s.get('radiodj_host') and s.get('radiodj_database'):
             try:
@@ -996,6 +1010,7 @@ class SettingsDialog(QDialog):
         if gen_id is not None: s['rdj_genre_id']       = gen_id
 
         self.sip_tab.collect(s)
+        self.cart_tab.collect(s)
         self.config.save_settings(s)
         self.accept()
 
@@ -1202,7 +1217,18 @@ class VoiceTrackMagic(QMainWindow):
         self._phone_timer  = QTimer()
         self._phone_timer.timeout.connect(self._phone_tick)
 
+        # Cart player + MIDI control
+        self.cart_engine = CartEngine(is_recording=self.recorder.is_recording, log=print)
+        self.recorder.cart_mix = self.cart_engine.cart_mix
+        self._midi_signals = MidiSignals()
+        self._midi_signals.action.connect(self._on_midi_action)
+        self.midi = MidiController.create(on_action=self._midi_signals.action.emit,
+                                          on_message=self._midi_signals.message.emit, log=print)
+
         self._build_ui()
+        self.cart_win = CartWindow(self.cart_engine, self)
+        self.cart_win.changed.connect(self._save_cart_state)
+        self.cart_win.finished.connect(lambda _=0: self.cart_btn.setChecked(False))
         self._setup_shortcuts()
         self._load_settings()
         # FFmpeg check runs shortly AFTER the window is shown so a slow
@@ -1253,6 +1279,14 @@ class VoiceTrackMagic(QMainWindow):
         tl = QLabel("  VoiceTrack Magic")
         tl.setStyleSheet(f"font-size:19px;font-weight:800;color:{C_ACCENT};")
         tr.addWidget(tl); tr.addStretch()
+        self.cart_btn = QPushButton("🎛  CART")
+        self.cart_btn.setCheckable(True)
+        self.cart_btn.setStyleSheet(
+            btn_style(C_PURPLE, C_PURPLE_H, extra="font-size:12px;padding:6px 12px;")
+            + "QPushButton:checked{background:%s;}" % C_RED)
+        self.cart_btn.setToolTip("Show / hide the CART player")
+        self.cart_btn.toggled.connect(self._toggle_cart)
+        tr.addWidget(self.cart_btn)
         sb = QPushButton("⚙  Settings")
         sb.setStyleSheet(btn_style(C_MUTED,"#475569",extra="font-size:12px;padding:6px 12px;"))
         sb.clicked.connect(self._open_settings)
@@ -1549,7 +1583,12 @@ class VoiceTrackMagic(QMainWindow):
 
     def _open_settings(self):
         dlg = SettingsDialog(self.recorder, self.config, self)
-        accepted = dlg.exec_()
+        self.midi.suspended = True             # no MIDI actions while the settings are open
+        try:
+            accepted = dlg.exec_()
+        finally:
+            self.midi.suspended = False
+        self._apply_cart_midi_settings()
         self._refresh_filter_combo()
         if accepted:
             self._apply_phone_settings()
@@ -1574,6 +1613,8 @@ class VoiceTrackMagic(QMainWindow):
         self._on_filename_changed(self.filename_input.text())
         self.rdj_export_row.setVisible(s.get('radiodj_enabled', False))
         self._refresh_filter_combo()
+        self.cart_win.load_state(s)
+        self._apply_cart_midi_settings()
         self._apply_phone_settings()
 
     def _save_settings(self):
@@ -1729,8 +1770,11 @@ class VoiceTrackMagic(QMainWindow):
         if self.recorder.is_monitoring():
             self.recorder.stop_monitoring()
 
+        self._sync_cart_rate()
+        self.cart_engine.recording_started()
         ok = self.recorder.start_recording(idx)
         if not ok:
+            self.cart_engine.recording_stopped()
             QMessageBox.critical(self,"Error","Failed to start recording.\nCheck microphone settings.")
             return
 
@@ -1756,6 +1800,7 @@ class VoiceTrackMagic(QMainWindow):
         self.rec_timer_lbl.setVisible(False)
 
         ok = self.recorder.stop_recording()
+        self.cart_engine.recording_stopped()
         self.record_btn.setText("● Record")
         self.record_btn.setStyleSheet(btn_style(C_RED, C_RED_H))
         self.process_btn.setEnabled(True)
@@ -2078,9 +2123,83 @@ class VoiceTrackMagic(QMainWindow):
                 self.recorder.stop_monitoring()
             self._phone_mon = False
 
+    # ── Cart player + MIDI ────────────────────────────────────────────────────
+    def _toggle_cart(self, on):
+        if on:
+            self.cart_win.show()
+            self.cart_win.raise_()
+        else:
+            self.cart_win.hide()
+
+    def _save_cart_state(self):
+        s = self.config.load_settings()
+        self.cart_win.collect(s)
+        self.config.save_settings(s)
+
+    def _sync_cart_rate(self):
+        """The carts get a copy at the recording input's sample rate (exact digital mix)."""
+        try:
+            import sounddevice as sd
+            idx = self._device_index()
+            self.cart_engine.set_record_rate(int(sd.query_devices(idx)['default_samplerate']))
+        except Exception as e:
+            print(f"cart: cannot read input rate: {e}")
+
+    def _apply_cart_midi_settings(self):
+        s = self.config.load_settings()
+        eng = self.cart_engine
+        eng.to_recording = bool(s.get('cart_to_recording', True))
+        name = s.get('cart_output_name', '')
+        dev = resolve_device(self.recorder.get_output_devices(), name) if name else None
+        if dev is None:
+            dev = s.get('output_device_index', None)
+        if dev != eng.out_device:
+            eng.set_output_device(dev)
+        self._sync_cart_rate()
+        # MIDI
+        self.midi.set_mapping(s.get('midi_map') or {})
+        want = s.get('midi_input_name', '') if s.get('midi_enabled') else ''
+        if not want:
+            self.midi.close()
+        elif not (self.midi.is_open and self.midi.port_name == want):
+            if not self.midi.open(want):
+                print(f"MIDI: cannot open '{want}': {self.midi.error}")
+
+    def _on_midi_action(self, action):
+        """MIDI function triggered (GUI thread)."""
+        if QApplication.activeModalWidget() is not None:
+            return                                  # a dialog is open: never act behind it
+        try:
+            if action.startswith('cart') and action[4:].isdigit():
+                self.cart_win.trigger(int(action[4:]) - 1)
+            elif action == 'cart_stop_all':
+                self.cart_win.stop_all()
+            elif action == 'rec':
+                if not self.recorder.is_recording():
+                    self._start_recording()
+            elif action == 'stop':
+                if self.recorder.is_recording():
+                    self._stop_recording()
+                elif self.recorder.is_playing():
+                    self._toggle_play()
+            elif action == 'play':
+                if self.recorder.has_recording() or self.recorder.is_playing() or self.recorder.is_recording():
+                    self._toggle_play()
+            elif action == 'save':
+                if self.recorder.has_recording() and not self.recorder.is_recording() and self.process_btn.isEnabled():
+                    self._process_and_save()
+            elif action == 'delete':
+                if not self.recorder.is_recording():
+                    self._delete_recording()
+        except Exception as e:
+            print(f"MIDI action '{action}' failed: {e}")
+
     # ── Window events ─────────────────────────────────────────────────────────
     def closeEvent(self, event):
         self._save_settings()
+        self.midi.close()
+        self.cart_engine.close()
+        self.cart_win.close()
         self._stop_phone()
         if self._call_dlg:
             self._call_dlg.close()

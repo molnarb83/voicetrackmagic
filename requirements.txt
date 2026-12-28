@@ -3,6 +3,8 @@ pydub>=0.25
 sounddevice>=0.4.6
 numpy>=1.24
 pymysql>=1.1
+soundfile>=0.12
+python-rtmidi>=1.5
 # build-only:
 pyinstaller>=6.0
 Pillow>=10.0

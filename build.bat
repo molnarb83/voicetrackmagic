@@ -20,7 +20,7 @@ if errorlevel 1 (
 
 REM --- 2. Dependencies -----------------------------------------
 echo [1/4] Installing/updating dependencies...
-python -m pip install --quiet --upgrade PyQt5 pydub sounddevice numpy pymysql pyinstaller Pillow
+python -m pip install --quiet --upgrade PyQt5 pydub sounddevice numpy pymysql soundfile python-rtmidi pyinstaller Pillow
 if errorlevel 1 (
     echo [ERROR] pip install failed.
     pause & exit /b 1

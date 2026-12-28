@@ -88,6 +88,15 @@ class ConfigManager:
             'sip_rec_split':      False,  # False: both channels, True: me left / caller right
             'sip_max_calls':      10,
             'sip_auto_open':      True,
+            # Cart player / MIDI
+            'cart_pads':          [],          # [{name, color, path} x16]
+            'cart_click_mode':    'restart',   # restart | toggle
+            'cart_volume':        100,
+            'cart_output_name':   '',          # '' = same as the Output device setting
+            'cart_to_recording':  True,
+            'midi_enabled':       False,
+            'midi_input_name':    '',
+            'midi_map':           {},          # function id -> 'note:1:36' / 'cc:1:20' / 'pc:1:3'
         }
         
         # Perform migration if needed
