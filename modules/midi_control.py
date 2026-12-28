@@ -14,6 +14,8 @@ import time
 
 ACTIONS = ([('cart%d' % i, 'Cart %d – play' % i) for i in range(1, 17)] + [
     ('cart_stop_all', 'Stop all carts'),
+    ('palette_next', 'Next cart palette'),
+    ('palette_prev', 'Previous cart palette'),
     ('rec', 'Record'),
     ('stop', 'Stop (recording / playback)'),
     ('play', 'Play / stop playback'),

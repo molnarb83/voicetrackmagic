@@ -268,7 +268,7 @@ def test_cart_button_shows_and_hides_window_and_state_persists(env):
         assert '0:02.5' in win.cart_win.pads[0].time_lbl.text()
         win.cart_btn.setChecked(False)
         assert not win.cart_win.isVisible()
-        saved = win.config.load_settings()['cart_pads'][0]
+        saved = win.config.load_settings()['cart_palettes']['Default'][0]
         assert saved == {'name': 'Jingle', 'color': '#112233', 'path': a}
     finally:
         win.close()
@@ -392,5 +392,66 @@ def test_settings_tab_learn_flow(env):
         s = win.config.load_settings()
         assert s['midi_map'] == {'rec': 'cc:1:20', 'play': 'note:1:38'}
         assert s['cart_output_name'] == 'Test Speakers' and s['midi_enabled'] is True
+    finally:
+        win.close()
+
+
+def test_palettes_new_switch_save_as_rename_delete_export_import(env, monkeypatch):
+    from PyQt5.QtWidgets import QInputDialog
+    a = write_wav(env / 'a.wav', 500, 2.0, 44100)
+    b = write_wav(env / 'b.wav', 900, 3.0, 44100)
+    appmain, win = make_window()
+    try:
+        cw, eng = win.cart_win, win.cart_engine
+        names = []
+        monkeypatch.setattr(QInputDialog, 'getText', staticmethod(lambda *a, **k: (names.pop(0), True)))
+        monkeypatch.setattr(cw, '_confirm', lambda text: True)
+        cw.load_file(0, a)
+        cw.engine.pads[0].name = 'Morning'
+        assert pump_until(lambda: eng.pads[0].state == 'ready')
+        eng.trigger(0)
+        names.append('News')
+        cw.palette_new()                                   # empty palette; playing carts are stopped
+        assert cw.palette == 'News' and eng.pads[0].state == 'empty' and not eng.any_playing()
+        cw.load_file(3, b)
+        assert pump_until(lambda: eng.pads[3].state == 'ready')
+        cw.switch_palette('Default')                       # edits of the previous palette were kept
+        assert pump_until(lambda: eng.pads[0].state == 'ready')
+        assert eng.pads[0].name == 'Morning' and eng.pads[3].state == 'empty'
+        names.append('Morning copy')
+        cw.palette_save_as()
+        assert list(cw.palettes) == ['Default', 'News', 'Morning copy'] and cw.palette == 'Morning copy'
+        names.append('Show A')
+        cw.palette_rename()
+        assert list(cw.palettes) == ['Default', 'News', 'Show A']
+        path = str(env / 'show.cartpalette')
+        assert cw.palette_export(path)
+        cw.palette_delete()
+        assert 'Show A' not in cw.palettes and cw.palette in cw.palettes
+        assert cw.palette_import([path]) == 'Show A'
+        assert pump_until(lambda: eng.pads[0].state == 'ready') and eng.pads[0].name == 'Morning'
+        assert cw.palette_import([str(env / 'a.wav')]) is None      # not a palette file: message, no crash
+        # persistence + MIDI palette stepping
+        s = win.config.load_settings()
+        assert set(s['cart_palettes']) == {'Default', 'News', 'Show A'} and s['cart_palette'] == 'Show A'
+        win._on_midi_action('palette_next')
+        assert cw.palette == 'Default'
+        win._on_midi_action('palette_prev')
+        assert cw.palette == 'Show A'
+        while len(cw.palettes) > 1:
+            cw.palette_delete()
+        cw.palette_delete()                                          # last one stays
+        assert len(cw.palettes) == 1
+    finally:
+        win.close()
+
+
+def test_old_single_set_is_migrated_to_default_palette(env):
+    a = write_wav(env / 'a.wav', 500, 2.0, 44100)
+    appmain, win = make_window(cart_pads=[{'name': 'Old', 'color': '#445566', 'path': a}])
+    try:
+        assert win.cart_win.palette == 'Default'
+        assert pump_until(lambda: win.cart_engine.pads[0].state == 'ready')
+        assert win.cart_engine.pads[0].name == 'Old'
     finally:
         win.close()

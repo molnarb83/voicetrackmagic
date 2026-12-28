@@ -2174,6 +2174,8 @@ class VoiceTrackMagic(QMainWindow):
                 self.cart_win.trigger(int(action[4:]) - 1)
             elif action == 'cart_stop_all':
                 self.cart_win.stop_all()
+            elif action in ('palette_next', 'palette_prev'):
+                self.cart_win.step_palette(1 if action == 'palette_next' else -1)
             elif action == 'rec':
                 if not self.recorder.is_recording():
                     self._start_recording()

@@ -89,7 +89,9 @@ class ConfigManager:
             'sip_max_calls':      10,
             'sip_auto_open':      True,
             # Cart player / MIDI
-            'cart_pads':          [],          # [{name, color, path} x16]
+            'cart_pads':          [],          # legacy single set (migrated to cart_palettes)
+            'cart_palettes':      {},          # palette name -> [{name, color, path} x16]
+            'cart_palette':       'Default',   # active palette
             'cart_click_mode':    'restart',   # restart | toggle
             'cart_volume':        100,
             'cart_output_name':   '',          # '' = same as the Output device setting

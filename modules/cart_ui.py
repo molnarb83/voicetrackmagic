@@ -1,11 +1,12 @@
 """CART window: 4x4 pads (name, colour, file, length, countdown), drag & drop, click behaviour."""
+import json
 import os
 
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
-    QLabel, QMenu, QProgressBar, QPushButton, QSlider, QVBoxLayout, QWidget)
+    QLabel, QMenu, QMessageBox, QProgressBar, QPushButton, QSlider, QVBoxLayout, QWidget)
 
 from .cart_engine import EXTS, PAD_COLORS, SLOTS
 
@@ -234,6 +235,32 @@ class CartWindow(QDialog):
         head.addWidget(stop_all)
         root.addLayout(head)
 
+        # palette bar: named sets of 16 carts
+        self.palettes = {'Default': []}
+        self.palette = 'Default'
+        pb = QHBoxLayout()
+        pb.setSpacing(6)
+        pl = QLabel("Palette:")
+        pl.setStyleSheet("color:%s;font-size:11px;font-weight:700;" % C_MUTED)
+        pb.addWidget(pl)
+        self.pal_combo = QComboBox()
+        self.pal_combo.setMinimumWidth(170)
+        self.pal_combo.activated.connect(self._palette_picked)
+        pb.addWidget(self.pal_combo, 1)
+        for text, tip, fn in (("＋ New", "New empty palette", self.palette_new),
+                              ("Save as…", "Copy the current palette under a new name", self.palette_save_as),
+                              ("Rename…", "Rename this palette", self.palette_rename),
+                              ("Delete", "Delete this palette", self.palette_delete),
+                              ("Import…", "Load a palette file", self.palette_import),
+                              ("Export…", "Save this palette to a file (to share or back up)", self.palette_export)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setStyleSheet("QPushButton{background:#E2E8F0;color:#1E293B;font-weight:600;border:none;"
+                            "border-radius:6px;padding:4px 9px;}QPushButton:hover{background:#CBD5E1;}")
+            b.clicked.connect(lambda _=False, f=fn: f())
+            pb.addWidget(b)
+        root.addLayout(pb)
+
         grid = QGridLayout()
         grid.setSpacing(8)
         self.pads = []
@@ -257,8 +284,8 @@ class CartWindow(QDialog):
         self._timer = QTimer(self)
         self._timer.setInterval(100)
         self._timer.timeout.connect(self.refresh)
-        self.resize(660, 520)
-        self.setMinimumSize(560, 460)
+        self.resize(700, 560)
+        self.setMinimumSize(640, 500)
 
     # ── show / hide ───────────────────────────────────────────────────────────
     def showEvent(self, e):
@@ -356,6 +383,158 @@ class CartWindow(QDialog):
         self.vol_lbl.setText("%d%%" % v)
         self.changed.emit()
 
+    # ── palettes ──────────────────────────────────────────────────────────────
+    def _current_pads(self):
+        return [{'name': p.name, 'color': p.color, 'path': p.path} for p in self.engine.pads]
+
+    def _store_current(self):
+        self.palettes[self.palette] = self._current_pads()
+
+    def _apply_pads(self, entries):
+        """Load a palette into the 16 pads (stops everything that is playing)."""
+        self.engine.stop_all(immediate=True)
+        for i in range(SLOTS):
+            e = entries[i] if i < len(entries) else {}
+            pad = self.engine.pads[i]
+            if e.get('path'):
+                self.engine.set_pad(i, e['path'], name=e.get('name', '') or '',
+                                    color=e.get('color') or PAD_COLORS[i % len(PAD_COLORS)])
+            else:
+                self.engine.clear_pad(i)
+                pad.name = e.get('name', '') or ''
+                pad.color = e.get('color') or PAD_COLORS[i % len(PAD_COLORS)]
+
+    def _fill_pal_combo(self):
+        self.pal_combo.blockSignals(True)
+        self.pal_combo.clear()
+        for n in self.palettes:
+            self.pal_combo.addItem(n, n)
+        self.pal_combo.setCurrentIndex(max(0, self.pal_combo.findData(self.palette)))
+        self.pal_combo.blockSignals(False)
+
+    def switch_palette(self, name, emit=True):
+        if name not in self.palettes:
+            return False
+        if name != self.palette:
+            self._store_current()
+            self.palette = name
+            self._apply_pads(self.palettes[name])
+        self._fill_pal_combo()
+        if emit:
+            self.changed.emit()
+        return True
+
+    def _palette_picked(self, idx):
+        self.switch_palette(self.pal_combo.itemData(idx))
+
+    def step_palette(self, delta):
+        """Next / previous palette (MIDI)."""
+        names = list(self.palettes)
+        if len(names) > 1:
+            self.switch_palette(names[(names.index(self.palette) + delta) % len(names)])
+
+    def _unique(self, name):
+        name = name.strip() or "Palette"
+        base, n = name, 2
+        while name in self.palettes:
+            name = "%s (%d)" % (base, n)
+            n += 1
+        return name
+
+    def _ask_name(self, title, default=""):
+        text, ok = QInputDialog.getText(self, title, "Palette name:", text=default)
+        return text.strip() if ok and text.strip() else None
+
+    def _confirm(self, text):
+        return QMessageBox.question(self, "CART", text, QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes
+
+    def palette_new(self):
+        name = self._ask_name("New palette")
+        if not name:
+            return
+        self._store_current()
+        name = self._unique(name)
+        self.palettes[name] = []
+        self.palette = name
+        self._apply_pads([])
+        self._fill_pal_combo()
+        self.changed.emit()
+
+    def palette_save_as(self):
+        name = self._ask_name("Save palette as", self.palette + " copy")
+        if not name:
+            return
+        self._store_current()
+        name = self._unique(name)
+        self.palettes[name] = [dict(e) for e in self.palettes[self.palette]]
+        self.palette = name                    # same pads stay loaded, now belonging to the copy
+        self._fill_pal_combo()
+        self.changed.emit()
+
+    def palette_rename(self):
+        name = self._ask_name("Rename palette", self.palette)
+        if not name or name == self.palette:
+            return
+        self._store_current()
+        name = self._unique(name)
+        self.palettes = {(name if k == self.palette else k): v for k, v in self.palettes.items()}
+        self.palette = name
+        self._fill_pal_combo()
+        self.changed.emit()
+
+    def palette_delete(self):
+        if len(self.palettes) < 2:
+            QMessageBox.information(self, "CART", "The last palette cannot be deleted.")
+            return
+        if not self._confirm("Delete palette '%s'?" % self.palette):
+            return
+        names = list(self.palettes)
+        i = names.index(self.palette)
+        del self.palettes[self.palette]
+        names.remove(self.palette)
+        self.palette = names[min(i, len(names) - 1)]
+        self._apply_pads(self.palettes[self.palette])
+        self._fill_pal_combo()
+        self.changed.emit()
+
+    def palette_export(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, "Export palette", self.palette + ".cartpalette",
+                                                  "Cart palette (*.cartpalette *.json)")
+        if not path:
+            return False
+        self._store_current()
+        try:
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump({'format': 'voicetrack-cart-palette', 'name': self.palette,
+                           'pads': self.palettes[self.palette]}, f, indent=1, ensure_ascii=False)
+        except Exception as e:
+            QMessageBox.warning(self, "CART", "Cannot save the file:\n%s" % e)
+            return False
+        return True
+
+    def palette_import(self, paths=None):
+        if not paths:
+            paths, _ = QFileDialog.getOpenFileNames(self, "Import palette", "",
+                                                    "Cart palette (*.cartpalette *.json)")
+        last = None
+        for path in paths or []:
+            try:
+                with open(path, 'r', encoding='utf-8') as f:
+                    d = json.load(f)
+                pads = d['pads']
+                if not isinstance(pads, list):
+                    raise ValueError("no pad list")
+                name = self._unique(str(d.get('name') or os.path.splitext(os.path.basename(path))[0]))
+                self.palettes[name] = [{'name': str(p.get('name', '')), 'color': p.get('color') or '',
+                                        'path': str(p.get('path', ''))} for p in pads[:SLOTS] if isinstance(p, dict)]
+                last = name
+            except Exception as e:
+                QMessageBox.warning(self, "CART", "Not a valid palette file:\n%s\n(%s)" % (path, e))
+        if last:
+            self.switch_palette(last)
+        return last
+
     # ── persistence ───────────────────────────────────────────────────────────
     def load_state(self, s):
         for blocker in (self.mode_combo, self.vol):
@@ -369,16 +548,18 @@ class CartWindow(QDialog):
         self.engine.set_volume(vol / 100.0)
         for blocker in (self.mode_combo, self.vol):
             blocker.blockSignals(False)
-        saved = s.get('cart_pads') or []
-        for i, p in enumerate(saved[:SLOTS]):
-            pad = self.engine.pads[i]
-            pad.name = p.get('name', '') or ''
-            pad.color = p.get('color') or PAD_COLORS[i % len(PAD_COLORS)]
-            if p.get('path'):
-                self.engine.set_pad(i, p['path'])
+        pals = s.get('cart_palettes') or {}
+        if not pals:                                   # older version: a single set of pads
+            pals = {'Default': s.get('cart_pads') or []}
+        self.palettes = {str(k): list(v) for k, v in pals.items()}
+        self.palette = s.get('cart_palette') if s.get('cart_palette') in self.palettes else next(iter(self.palettes))
+        self._apply_pads(self.palettes[self.palette])
+        self._fill_pal_combo()
         self.refresh()
 
     def collect(self, s):
-        s['cart_pads'] = [{'name': p.name, 'color': p.color, 'path': p.path} for p in self.engine.pads]
+        self._store_current()
+        s['cart_palettes'] = {k: list(v) for k, v in self.palettes.items()}
+        s['cart_palette'] = self.palette
         s['cart_click_mode'] = self.click_mode
         s['cart_volume'] = self.vol.value()
