@@ -244,7 +244,7 @@ class CartWindow(QDialog):
         pl.setStyleSheet("color:%s;font-size:11px;font-weight:700;" % C_MUTED)
         pb.addWidget(pl)
         self.pal_combo = QComboBox()
-        self.pal_combo.setMinimumWidth(170)
+        self.pal_combo.setMinimumWidth(120)
         self.pal_combo.activated.connect(self._palette_picked)
         pb.addWidget(self.pal_combo, 1)
         for text, tip, fn in (("＋ New", "New empty palette", self.palette_new),
@@ -256,7 +256,9 @@ class CartWindow(QDialog):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.setStyleSheet("QPushButton{background:#E2E8F0;color:#1E293B;font-weight:600;border:none;"
-                            "border-radius:6px;padding:4px 9px;}QPushButton:hover{background:#CBD5E1;}")
+                            "border-radius:6px;padding:3px 8px;font-size:11px;min-height:18px;}QPushButton:hover{background:#CBD5E1;}")
+            b.setSizePolicy(b.sizePolicy().horizontalPolicy(), b.sizePolicy().verticalPolicy())
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(text) + 22)
             b.clicked.connect(lambda _=False, f=fn: f())
             pb.addWidget(b)
         root.addLayout(pb)
@@ -284,8 +286,8 @@ class CartWindow(QDialog):
         self._timer = QTimer(self)
         self._timer.setInterval(100)
         self._timer.timeout.connect(self.refresh)
-        self.resize(700, 560)
-        self.setMinimumSize(640, 500)
+        self.resize(720, 560)
+        self.setMinimumSize(680, 500)
 
     # ── show / hide ───────────────────────────────────────────────────────────
     def showEvent(self, e):
