@@ -455,3 +455,9 @@ def test_old_single_set_is_migrated_to_default_palette(env):
         assert win.cart_engine.pads[0].name == 'Old'
     finally:
         win.close()
+
+
+def test_diagnostics_report_never_raises():
+    from modules.midi_control import diagnostics
+    txt = diagnostics()
+    assert 'Python' in txt and 'rtmidi' in txt

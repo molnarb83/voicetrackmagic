@@ -224,3 +224,45 @@ class MidiController:
         for action, k in list(self.mapping.items()):
             if k == key:
                 self.on_action(action)
+
+
+def diagnostics():
+    """Plain-text report for troubleshooting: what python-rtmidi and (on Windows) the WinMM API itself report."""
+    import platform
+    import sys
+    out = ["Python %s on %s" % (sys.version.split()[0], platform.platform())]
+    try:
+        import rtmidi
+        out.append("python-rtmidi %s" % getattr(rtmidi, '__version__', '?'))
+        apis = rtmidi.get_compiled_api()
+        out.append("compiled APIs: %s" % [rtmidi.get_api_display_name(a) for a in apis])
+        for api in apis:
+            name = rtmidi.get_api_display_name(api)
+            try:
+                out.append("  [%s] inputs : %r" % (name, rtmidi.MidiIn(api).get_ports()))
+                out.append("  [%s] outputs: %r" % (name, rtmidi.MidiOut(api).get_ports()))
+            except Exception as e:
+                out.append("  [%s] error: %r" % (name, e))
+    except Exception as e:
+        out.append("python-rtmidi not usable: %r" % (e,))
+    if sys.platform.startswith('win'):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class CAPS(ctypes.Structure):
+                _fields_ = [('wMid', wintypes.WORD), ('wPid', wintypes.WORD), ('vDriverVersion', wintypes.UINT),
+                            ('szPname', ctypes.c_wchar * 32), ('dwSupport', wintypes.DWORD)]
+            winmm = ctypes.windll.winmm
+            for label, count_fn, caps_fn in (("in ", winmm.midiInGetNumDevs, winmm.midiInGetDevCapsW),
+                                             ("out", winmm.midiOutGetNumDevs, winmm.midiOutGetDevCapsW)):
+                n = count_fn()
+                names = []
+                for i in range(n):
+                    c = CAPS()
+                    caps_fn(i, ctypes.byref(c), ctypes.sizeof(c))
+                    names.append(c.szPname)
+                out.append("Windows WinMM MIDI %s devices (%d): %r" % (label, n, names))
+        except Exception as e:
+            out.append("WinMM query failed: %r" % (e,))
+    return "\n".join(out)

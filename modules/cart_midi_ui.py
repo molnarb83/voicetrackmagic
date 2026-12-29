@@ -1,10 +1,10 @@
 """Settings tab for the cart player output and MIDI control (device + learn table)."""
 from PyQt5.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QPushButton,
+    QApplication, QMessageBox, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .midi_control import ACTIONS, describe
+from .midi_control import ACTIONS, describe, diagnostics
 
 C_MUTED, C_ACCENT = "#64748B", "#2563EB"
 LABEL_CSS = "font-size: 12px; font-weight: 600; color: %s;" % C_MUTED
@@ -69,6 +69,10 @@ class CartMidiTab(QWidget):
         self.refresh_btn.setToolTip("Rescan MIDI devices")
         self.refresh_btn.clicked.connect(self.refresh_devices)
         row.addWidget(self.refresh_btn)
+        self.diag_btn = QPushButton("Diagnose…")
+        self.diag_btn.setToolTip("Show what Windows and the MIDI library report (copied to the clipboard)")
+        self.diag_btn.clicked.connect(self.show_diagnostics)
+        row.addWidget(self.diag_btn)
         ml.addLayout(row)
         self.status_lbl = QLabel("")
         self.status_lbl.setWordWrap(True)
@@ -173,6 +177,16 @@ class CartMidiTab(QWidget):
         else:
             self.status_lbl.setText("Not connected yet - it connects when you press Learn or save the settings.")
             self.status_lbl.setStyleSheet("font-size:12px;color:%s;" % C_MUTED)
+
+    def show_diagnostics(self):
+        text = diagnostics()
+        QApplication.clipboard().setText(text)
+        box = QMessageBox(self)
+        box.setWindowTitle("MIDI diagnostics")
+        box.setText("This report was copied to the clipboard - paste it into the chat.")
+        box.setDetailedText(text)
+        box.setInformativeText(text[:1500])
+        box.exec_()
 
     # ── learn ─────────────────────────────────────────────────────────────────
     def start_learn(self, action):
