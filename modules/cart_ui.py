@@ -99,6 +99,8 @@ class PadWidget(QFrame):
         s = m.addAction("Stop")
         s.setData("stop")
         s.setEnabled(has)
+        k = m.addAction("Stops other carts…" + ("  (%s)" % ", ".join(str(j + 1) for j in pad.stops) if pad and pad.stops else ""))
+        k.setData("stops")
         x = m.addAction("Clear pad")
         x.setData("clear")
         x.setEnabled(has or bool(pad and pad.name))
@@ -144,7 +146,7 @@ class PadWidget(QFrame):
             self.info_lbl.setText("ON AIR  /  " + fmt_time(st['duration']))
         else:
             self.time_lbl.setText(fmt_time(st['duration']))
-            self.info_lbl.setText("ready")
+            self.info_lbl.setText("ready" + ("  ·  stops " + ",".join(str(j + 1) for j in pad.stops) if pad.stops else ""))
         self.bar.setVisible(state != 'empty')
         self.stop_btn.setVisible(state != 'empty')
         dur = st['duration'] or 1.0
@@ -184,6 +186,42 @@ class PadWidget(QFrame):
         self.name_lbl.setStyleSheet("font-weight:700;font-size:13px;")
         self.time_lbl.setStyleSheet("font-weight:800;font-size:%dpx;" % (11 if state in ('empty', 'loading', 'error') else 24))
         self.info_lbl.setStyleSheet("font-size:10px;")
+
+
+class StopsDialog(QDialog):
+    """Pick the carts that are stopped when cart `index` starts (stop-chain)."""
+
+    def __init__(self, index, current, pads, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Cart %d stops…" % (index + 1))
+        lay = QVBoxLayout(self)
+        info = QLabel("When cart %d starts, these carts are stopped automatically:" % (index + 1))
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        grid = QGridLayout()
+        self.boxes = {}
+        for j in range(SLOTS):
+            name = pads[j].name or (os.path.splitext(os.path.basename(pads[j].path))[0] if pads[j].path else "")
+            cb = QCheckBox("%d  %s" % (j + 1, name[:18]))
+            cb.setChecked(j in current)
+            cb.setEnabled(j != index)
+            grid.addWidget(cb, j // 4, j % 4)
+            self.boxes[j] = cb
+        lay.addLayout(grid)
+        row = QHBoxLayout()
+        none = QPushButton("None")
+        none.clicked.connect(lambda: [b.setChecked(False) for b in self.boxes.values()])
+        row.addWidget(none)
+        row.addStretch()
+        ok, cancel = QPushButton("OK"), QPushButton("Cancel")
+        ok.clicked.connect(self.accept)
+        cancel.clicked.connect(self.reject)
+        row.addWidget(ok)
+        row.addWidget(cancel)
+        lay.addLayout(row)
+
+    def selected(self):
+        return [j for j, b in self.boxes.items() if b.isChecked() and b.isEnabled()]
 
 
 class CartWindow(QDialog):
@@ -370,6 +408,11 @@ class CartWindow(QDialog):
             if col.isValid():
                 pad.color = col.name()
                 self.changed.emit()
+        elif action == "stops":
+            dlg = StopsDialog(i, pad.stops, self.engine.pads, self)
+            if dlg.exec_():
+                pad.stops = dlg.selected()
+                self.changed.emit()
         elif action == "stop":
             self.engine.stop(i)
         elif action == "clear":
@@ -387,7 +430,7 @@ class CartWindow(QDialog):
 
     # ── palettes ──────────────────────────────────────────────────────────────
     def _current_pads(self):
-        return [{'name': p.name, 'color': p.color, 'path': p.path} for p in self.engine.pads]
+        return [{'name': p.name, 'color': p.color, 'path': p.path, 'stops': list(p.stops)} for p in self.engine.pads]
 
     def _store_current(self):
         self.palettes[self.palette] = self._current_pads()
@@ -398,6 +441,7 @@ class CartWindow(QDialog):
         for i in range(SLOTS):
             e = entries[i] if i < len(entries) else {}
             pad = self.engine.pads[i]
+            stops = [int(j) for j in (e.get('stops') or []) if isinstance(j, int) and 0 <= j < SLOTS and j != i]
             if e.get('path'):
                 self.engine.set_pad(i, e['path'], name=e.get('name', '') or '',
                                     color=e.get('color') or PAD_COLORS[i % len(PAD_COLORS)])
@@ -405,6 +449,7 @@ class CartWindow(QDialog):
                 self.engine.clear_pad(i)
                 pad.name = e.get('name', '') or ''
                 pad.color = e.get('color') or PAD_COLORS[i % len(PAD_COLORS)]
+            pad.stops = stops
 
     def _fill_pal_combo(self):
         self.pal_combo.blockSignals(True)
@@ -529,7 +574,9 @@ class CartWindow(QDialog):
                     raise ValueError("no pad list")
                 name = self._unique(str(d.get('name') or os.path.splitext(os.path.basename(path))[0]))
                 self.palettes[name] = [{'name': str(p.get('name', '')), 'color': p.get('color') or '',
-                                        'path': str(p.get('path', ''))} for p in pads[:SLOTS] if isinstance(p, dict)]
+                                        'path': str(p.get('path', '')),
+                                        'stops': [j for j in (p.get('stops') or []) if isinstance(j, int)]}
+                                       for p in pads[:SLOTS] if isinstance(p, dict)]
                 last = name
             except Exception as e:
                 QMessageBox.warning(self, "CART", "Not a valid palette file:\n%s\n(%s)" % (path, e))

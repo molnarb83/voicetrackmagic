@@ -90,6 +90,7 @@ class Pad:
         self.src_rate = 0
         self.data = {}                # rate -> int16 (n,2)
         self.token = 0                # bumped on every set_pad/clear to drop stale loader results
+        self.stops = []               # pad indexes (0-15) that are stopped when this pad starts
 
 
 class Voice:
@@ -177,6 +178,7 @@ class CartEngine:
             self._drop_voices(index)
             pad.token += 1
             pad.path, pad.state, pad.error, pad.duration = '', 'empty', '', 0.0
+            pad.stops = []
             pad.data, pad.src = {}, None
             if not keep_style:
                 pad.name = ''
@@ -235,6 +237,9 @@ class CartEngine:
             if self.is_playing(index) and not restart:
                 self.stop(index)
                 return True
+            for j in pad.stops:                      # stop-chain: starting this pad stops the linked ones
+                if 0 <= j < SLOTS and j != index:
+                    self.stop(j)
             self._drop_voices(index)
             self._out_voices.append(Voice(pad))
             if self._rec_on:

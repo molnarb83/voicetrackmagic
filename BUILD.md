@@ -63,3 +63,5 @@ Every push to `main` runs the tests and builds `VoiceTrackMagic.exe` and `SipTes
   dialog is open.
 * Cart assignments are stored in `%APPDATA%\VoiceTrackMagic\config.json` (`cart_pads`, `midi_map`).
 * Tests: `tests\test_cart_midi.py` (engine, MIDI learn, recording mix, window integration).
+* **Stop-chain:** pad menu (right-click / ⋯) → *Stops other carts…*: when that cart starts, the chosen carts are
+  stopped automatically (also in the recording). Not set = no effect. Stored per palette.

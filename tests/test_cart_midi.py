@@ -269,7 +269,7 @@ def test_cart_button_shows_and_hides_window_and_state_persists(env):
         win.cart_btn.setChecked(False)
         assert not win.cart_win.isVisible()
         saved = win.config.load_settings()['cart_palettes']['Default'][0]
-        assert saved == {'name': 'Jingle', 'color': '#112233', 'path': a}
+        assert saved == {'name': 'Jingle', 'color': '#112233', 'path': a, 'stops': []}
     finally:
         win.close()
     appmain, win2 = make_window()
@@ -461,3 +461,72 @@ def test_diagnostics_report_never_raises():
     from modules.midi_control import diagnostics
     txt = diagnostics()
     assert 'Python' in txt and 'rtmidi' in txt
+
+
+def test_stop_chain_engine(eng, tmp_path):
+    for i, f in enumerate((440, 660, 880)):
+        eng.set_pad(i, write_wav(tmp_path / ('p%d.wav' % i), f, 5.0, 48000), wait=True)
+    eng.pads[2].stops = [0, 1, 2]                    # own index is ignored
+    eng.trigger(0)
+    eng.trigger(1)
+    eng.render_out(4800)
+    assert eng.is_playing(0) and eng.is_playing(1)
+    eng.trigger(2)                                   # cart 3 starts -> 1 and 2 stop, 3 plays
+    eng.render_out(4800)
+    assert not eng.is_playing(0) and not eng.is_playing(1) and eng.is_playing(2)
+    eng.trigger(0)                                   # no chain on cart 1: behaves as before
+    eng.render_out(480)
+    assert eng.is_playing(0) and eng.is_playing(2)
+    eng.trigger(2, restart=False)                    # toggle-stop of cart 3 does not touch others
+    eng.render_out(4800)
+    assert eng.is_playing(0) and not eng.is_playing(2)
+
+
+def test_stop_chain_in_recording(eng, tmp_path):
+    eng.set_record_rate(44100)
+    eng.set_pad(0, write_wav(tmp_path / 'a.wav', 440, 5.0, 44100), wait=True)
+    eng.set_pad(1, write_wav(tmp_path / 'b.wav', 1000, 5.0, 44100), wait=True)
+    eng.pads[1].stops = [0]
+    eng.recording_started()
+    eng.trigger(0)
+    eng.cart_mix(4410, 44100)
+    eng.trigger(1)
+    eng.cart_mix(4410, 44100)                        # fade-out block of cart 1
+    m = eng.cart_mix(8820, 44100)[:, 0]
+    assert rel(m, 44100, 1000) > 0.99 and rel(m, 44100, 440) < 0.02
+
+
+def test_stop_chain_dialog_persistence_and_palette_roundtrip(env, monkeypatch):
+    import modules.cart_ui as cu
+    a = write_wav(env / 'a.wav', 500, 3.0, 44100)
+    appmain, win = make_window()
+    try:
+        cw, eng = win.cart_win, win.cart_engine
+        for i in (0, 1, 2):
+            cw.load_file(i, a)
+        assert pump_until(lambda: all(eng.pads[i].state == 'ready' for i in (0, 1, 2)))
+
+        class FakeDlg:
+            def __init__(self, *a, **k): pass
+            def exec_(self): return True
+            def selected(self): return [0, 1]
+        monkeypatch.setattr(cu, 'StopsDialog', FakeDlg)
+        cw._edit(2, 'stops')
+        assert eng.pads[2].stops == [0, 1]
+        cw.refresh()
+        assert 'stops 1,2' in cw.pads[2].info_lbl.text()
+        eng.trigger(0)
+        eng.trigger(1)
+        cw.trigger(2)
+        pump(0.3)
+        assert eng.is_playing(2) and not eng.is_playing(0) and not eng.is_playing(1)
+        saved = win.config.load_settings()['cart_palettes']['Default'][2]
+        assert saved['stops'] == [0, 1]
+        path = str(env / 'x.cartpalette')
+        assert cw.palette_export(path)
+        assert cw.palette_import([path])
+        assert pump_until(lambda: eng.pads[2].state == 'ready') and eng.pads[2].stops == [0, 1]
+        cw.engine.clear_pad(2)
+        assert eng.pads[2].stops == []
+    finally:
+        win.close()
