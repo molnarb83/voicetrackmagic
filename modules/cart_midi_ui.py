@@ -112,8 +112,8 @@ class CartMidiTab(QWidget):
         ml.addLayout(foot)
         tip = QLabel("How to teach it: press <b>Learn</b> on a function, then press the button / pad on your "
                      "device. One MIDI message triggers one function. While this window is open nothing is "
-                     "triggered. The device must be set to send MIDI notes / CC (e.g. on the RODECaster Pro II: "
-                     "pad/button MIDI output) and no other program may hold the MIDI port.")
+                     "triggered. The device must send MIDI (RODECaster Pro II / Duo: it is listed as <b>MIDI Function</b>; set the SMART pad "
+                     "to a MIDI pad / custom MIDI message) and no other program (RØDE Central, OBS, a DAW) may hold the port.")
         tip.setWordWrap(True)
         tip.setStyleSheet("font-size:11px;color:%s;" % C_MUTED)
         ml.addWidget(tip)
@@ -159,6 +159,10 @@ class CartMidiTab(QWidget):
     def _update_status(self):
         if not self.midi.available:
             self.status_lbl.setText("⚠ %s" % (self.midi.error or "MIDI is not available"))
+            self.status_lbl.setStyleSheet("font-size:12px;color:#DC2626;")
+        elif not self.midi.list_inputs():
+            self.status_lbl.setText("⚠ Windows reports no MIDI input at all. Check the USB cable / that the device is on, "
+                                    "then press ⟳. (RODECaster Pro II / Duo appear as \"MIDI Function\", not by their name.)")
             self.status_lbl.setStyleSheet("font-size:12px;color:#DC2626;")
         elif self.midi.is_open:
             self.status_lbl.setText("● Listening on: %s" % self.midi.port_name)
